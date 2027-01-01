@@ -1,50 +1,12 @@
 import test from 'node:test';
-import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { scenario } from './scenario.js';
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'nv-'));
 process.env.PORT = '4979';
 await import('../server/server.js');
 await new Promise((r) => setTimeout(r, 150));
-const B = 'http://127.0.0.1:4979/api';
-const person = () => {
-  let jar = '';
-  return async (method, path, body, headers = { 'X-Naevima': '1' }) => {
-    const r = await fetch(B + path, { method, headers: { ...headers, cookie: jar }, body: body instanceof Uint8Array ? body : body && JSON.stringify(body) });
-    const c = r.headers.get('set-cookie');
-    if (c) jar = c.split(';')[0];
-    return { status: r.status, ...(r.headers.get('content-type')?.includes('json') ? await r.json() : {}) };
-  };
-};
-test('comptes, partage, accès et synchronisation', async () => {
-  const a = person(), b = person(), x = person();
-  assert.equal((await a('GET', '/projects')).status, 401);
-  for (const [p, n] of [[a, 'Ana'], [b, 'Bob'], [x, 'Xav']]) assert.equal((await p('POST', '/signup', { name: n, password: 'un-secret-solide' })).status, 200);
-  assert.equal((await person()('POST', '/signup', { name: 'ana', password: 'un-secret-solide' })).status, 409);
-  assert.equal((await person()('POST', '/login', { name: 'Ana', password: 'faux' })).status, 401);
-  assert.equal((await a('POST', '/projects', { name: 'N' }, {})).status, 403, 'requête sans en-tête refusée');
-  const { id } = await a('POST', '/projects', { name: 'Naevima' });
-  const { project } = await a('GET', `/projects/${id}`);
-  assert.equal((await b('GET', `/projects/${id}`)).status, 404);
-  assert.equal((await b('POST', '/join', { code: project.invite })).id, id);
-  const d = await a('POST', `/projects/${id}/docs`, { type: 'board', title: 'Idées' });
-  assert.equal((await b('POST', `/docs/${d.id}/ops`, { ops: [{ op: 'put', id: 'n1', kind: 'note', data: { t: 'Dieu' } }, { op: 'meta', key: 'k', value: 2 }] })).status, 200);
-  const got = await a('GET', `/docs/${d.id}`);
-  assert.deepEqual(got.items, [{ id: 'n1', kind: 'note', data: { t: 'Dieu' } }]);
-  assert.deepEqual(got.meta, { k: 2 });
-  assert.equal((await b('POST', `/docs/${d.id}/ops`, { ops: [{ op: 'del', id: 'n1' }, { op: 'nimporte', id: 'z' }] })).status, 400);
-  assert.equal((await a('GET', `/docs/${d.id}`)).items.length, 1, 'un lot refusé ne change rien');
-  for (const [m, p, body] of [['GET', `/docs/${d.id}`], ['POST', `/docs/${d.id}/ops`, { ops: [] }], ['GET', `/projects/${id}/export`], ['PATCH', `/docs/${d.id}`, { title: 'z' }]]) assert.equal((await x(m, p, body)).status, 404);
-  const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
-  const f = await a('POST', `/projects/${id}/files`, png);
-  assert.equal((await b('GET', `/files/${f.id}`)).status, 200);
-  assert.equal((await x('GET', `/files/${f.id}`)).status, 404);
-  assert.equal((await a('POST', `/projects/${id}/files`, Buffer.from('<svg onload=alert(1)></svg>'))).status, 415);
-  assert.equal((await b('DELETE', `/projects/${id}`)).status, 403);
-  assert.equal((await a('DELETE', `/projects/${id}/members/${(await b('GET', '/me')).user.id}`)).status, 200);
-  assert.equal((await b('GET', `/docs/${d.id}`)).status, 404);
-  assert.equal((await fetch('http://127.0.0.1:4979/..%2fserver%2fserver.js')).status, 404);
-});
+test('comptes, partage, accès et synchronisation', () => scenario('http://127.0.0.1:4979', { secret: async (_, pw) => pw }));
 test.after(() => setTimeout(() => process.exit(), 50).unref());

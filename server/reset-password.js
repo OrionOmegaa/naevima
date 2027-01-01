@@ -1,7 +1,8 @@
 // Usage : npm run reset-password -- "Pseudo"
 import { createInterface } from 'node:readline/promises';
 import { get, run } from './db.js';
-import { hashPassword, weakPassword } from './auth.js';
+import { hashPassword } from './auth.js';
+import { weakPassword } from '../public/js/secret.js';
 
 const name = process.argv[2];
 const user = name && get('SELECT id,name FROM users WHERE name_key=?', name.trim().toLowerCase());

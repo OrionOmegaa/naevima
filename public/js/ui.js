@@ -159,9 +159,10 @@ export function download(name, blob) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
-export function pickImage() {
+export const pickImage = () => pickFile('image/png,image/jpeg,image/webp,image/gif');
+export function pickFile(accept) {
   return new Promise((done) => {
-    const i = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif' });
+    const i = h('input', { type: 'file', accept });
     i.onchange = () => done(i.files[0] || null);
     i.addEventListener('cancel', () => done(null));
     i.click();

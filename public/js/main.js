@@ -1,7 +1,9 @@
 import { api, CLIENT, Doc } from './api.js';
-import { h, fill, btn, icon, field, input, toast, attempt, ask, confirmBox, dialog, popmenu, avatar, ago, plural } from './ui.js';
+import { h, fill, btn, icon, field, input, toast, attempt, ask, confirmBox, dialog, popmenu, avatar, ago, plural, download, pickFile } from './ui.js';
 import { applyPrefs, prefs, themeDialog } from './themes.js';
 import { topo, startAmbient } from './ambient.js';
+import { stretch, weakPassword } from './secret.js';
+import { exportProject, importProject } from './backup.js';
 
 const TYPES = {
   board: { one: 'Carte mentale', many: 'Cartes mentales', icon: 'board', add: 'Nouvelle carte mentale', ph: 'Ex. : Panthéon et légendes', none: 'Pose tes idées, tes images et relie-les entre elles.', load: () => import('./board.js') },
@@ -9,12 +11,15 @@ const TYPES = {
   map: { one: 'Carte', many: 'Mondes et lieux', icon: 'map', add: 'Nouvelle carte', ph: 'Ex. : Continent du Nord', none: 'Peins tes continents, tes villes et tes donjons.', load: () => import('./map.js') },
 };
 const app = document.getElementById('app');
-let user = null, signupCode = false;
+let user = null, signupCode = false, stretched = false;
 let cleanup = [];
 let P = null; // projet ouvert
 
 const clean = () => { for (const f of cleanup.splice(0)) f(); };
 const go = (hash) => { location.hash = hash; };
+/** Mot de passe tel que le serveur l'attend : brut chez soi, transformé en clé par le navigateur en ligne. */
+const secret = (name, pw) => (stretched ? stretch(name, pw) : pw);
+const checkNew = (name, pw) => { const bad = weakPassword(pw, name); if (bad) throw new Error(bad); };
 
 /* ---------- Connexion ---------- */
 function authPage() {
@@ -26,7 +31,11 @@ function authPage() {
     const d = Object.fromEntries(new FormData(panel));
     const b = panel.querySelector('.main');
     b.disabled = true;
-    try { user = (await api('POST', `/${mode}`, d)).user; } finally { b.disabled = false; }
+    try {
+      if (mode === 'signup') checkNew(d.name, d.password);
+      d.password = await secret(d.name, d.password);
+      user = (await api('POST', `/${mode}`, d)).user;
+    } finally { b.disabled = false; }
     afterLogin();
   }) });
   const draw = () => {
@@ -53,6 +62,14 @@ function afterLogin() {
   routeNow();
 }
 
+/** Fenêtre d'attente, qui reste ouverte tant que le travail n'est pas fini. */
+async function busy(title, work) {
+  const line = h('p', { role: 'status' }, 'Un instant…');
+  let done = false;
+  const d = dialog(title, () => h('div', null, line, h('p', { class: 'mute' }, 'Garde cette page ouverte.')), { onclose: () => { if (!done) document.getElementById('layer').append(d), d.showModal(); } });
+  try { return await work((t) => { line.textContent = t; }); } finally { done = true; d.close(); }
+}
+
 /* ---------- Liste des projets ---------- */
 async function projectsPage() {
   clean(); closeProject();
@@ -69,12 +86,16 @@ async function projectsPage() {
     const v = await ask('Rejoindre un projet', [{ name: 'code', label: 'Code d’invitation', max: 20, hint: 'Ton ami le trouve sur la page d’accueil du projet.' }], 'Rejoindre');
     if (v) go(`#/p/${(await api('POST', '/join', v)).id}`);
   });
+  const restore = attempt(async () => {
+    const f = await pickFile('.json,application/json');
+    if (f) { go(`#/p/${await busy('Import du projet', (step) => importProject(f, step))}`); toast('Projet importé'); }
+  });
   const me = btn(user.name, (e) => accountMenu(e.currentTarget), { class: 'quiet' });
   me.prepend(avatar(user));
   fill(app, h('main', { class: 'page' },
     h('header', { class: 'bar' }, h('span', { class: 'brand' }, 'Naevima'), me),
     h('div', { class: 'head' }, h('h1', null, projects.length ? 'Mes projets' : `Bienvenue, ${user.name}`),
-      h('div', { class: 'row' }, btn('Rejoindre avec un code', join, { icon: 'key' }), btn('Nouveau projet', create, { icon: 'plus', class: 'main' }))),
+      h('div', { class: 'row' }, btn('Importer une sauvegarde', restore, { icon: 'down', class: 'quiet' }), btn('Rejoindre avec un code', join, { icon: 'key' }), btn('Nouveau projet', create, { icon: 'plus', class: 'main' }))),
     projects.length
       ? h('div', { class: 'worlds' }, projects.map((p) => {
         const c = h('canvas', { 'aria-hidden': 'true' });
@@ -98,7 +119,7 @@ function account() {
     const color = h('input', { type: 'color', value: user.color, onchange: attempt(async () => { user = (await api('PATCH', '/me', { color: color.value })).user; toast('Couleur enregistrée'); if (P) refreshProject(); }) });
     const cur = input({ type: 'password', required: true, autocomplete: 'current-password' });
     const pw = input({ type: 'password', required: true, minLength: 10, autocomplete: 'new-password' });
-    return h('form', { onsubmit: attempt(async (e) => { e.preventDefault(); await api('PATCH', '/me', { current: cur.value, password: pw.value }); toast('Mot de passe changé'); close(); }) },
+    return h('form', { onsubmit: attempt(async (e) => { e.preventDefault(); checkNew(user.name, pw.value); await api('PATCH', '/me', { current: await secret(user.name, cur.value), password: await secret(user.name, pw.value) }); toast('Mot de passe changé'); close(); }) },
       field('Ta couleur dans l’équipe', color),
       field('Mot de passe actuel', cur), field('Nouveau mot de passe', pw, '10 caractères minimum.'),
       h('footer', null, btn('Changer le mot de passe', null, { type: 'submit', class: 'main' })));
@@ -218,7 +239,7 @@ function homeView() {
   });
   const more = (e) => popmenu(e.currentTarget, [
     { label: 'Nom et description', icon: 'edit', run: edit },
-    { label: 'Télécharger une sauvegarde', icon: 'down', run: () => h('a', { href: `/api/projects/${P.id}/export`, download: '' }).click() },
+    { label: 'Télécharger une sauvegarde', icon: 'down', run: attempt(async () => { const p = P; await p.doc?.flush(); const blob = await busy('Préparation de la sauvegarde', (step) => exportProject(p, step)); download(`${p.project.name}.naevima.json`, blob); }) },
     isOwner && { label: 'Changer le code d’invitation', icon: 'key', run: attempt(async () => { await api('PATCH', `/projects/${P.id}`, { newInvite: true }); await refreshProject(); toast('L’ancien code ne marche plus'); }) },
     isOwner ? { label: 'Supprimer le projet', icon: 'trash', danger: true, run: attempt(async () => {
       const v = await ask('Supprimer le projet', [{ name: 'name', label: `Écris « ${P.project.name} » pour confirmer`, hint: 'Le projet disparaît pour tous ses membres.' }], 'Supprimer le projet');
@@ -335,5 +356,5 @@ addEventListener('keydown', (e) => {
 
 applyPrefs({});
 startAmbient(document.getElementById('ambient'));
-api('GET', '/me').then((r) => { user = r.user; signupCode = r.signupCode; user ? afterLogin() : authPage(); },
+api('GET', '/me').then((r) => { user = r.user; signupCode = r.signupCode; stretched = r.stretched; user ? afterLogin() : authPage(); },
   (e) => fill(app, h('div', { class: 'loading' }, h('p', null, e.message), btn('Réessayer', () => location.reload(), { class: 'main' }))));
