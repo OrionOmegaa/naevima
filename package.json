@@ -1,0 +1,14 @@
+{
+  "name": "naevima",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Atelier de worldbuilding : cartes mentales, langues inventées, cartes du monde.",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node server/server.js",
+    "dev": "node --watch server/server.js",
+    "test": "node --test --test-force-exit \"test/*.test.js\"",
+    "reset-password": "node server/reset-password.js"
+  }
+}

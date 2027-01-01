@@ -1,0 +1,30 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 26 }
+      - run: npm test
+      - name: L'image démarre, sans droits root, et garde ses données
+        run: |
+          docker build -t naevima .
+          docker volume create nv
+          docker run -d --name nv -p 4870:4870 -v nv:/data -e SIGNUP_CODE=code-de-test-pour-la-ci naevima
+          for i in $(seq 20); do curl -fs localhost:4870/healthz && break; sleep 1; done
+          curl -fs localhost:4870/healthz
+          test "$(docker exec nv sh -c "awk '/^Uid/{print \$3}' /proc/1/status")" = 1000
+          curl -fs -H 'X-Naevima: 1' -d '{"name":"CI","password":"un-secret-solide","code":"code-de-test-pour-la-ci"}' localhost:4870/api/signup
+          docker restart nv && sleep 3
+          curl -fs -H 'X-Naevima: 1' -d '{"name":"CI","password":"un-secret-solide"}' localhost:4870/api/login
+      - if: failure()
+        run: docker logs nv

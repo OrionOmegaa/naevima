@@ -1,0 +1,16 @@
+# Mise en ligne sur Render : New > Blueprint, puis choisir ce dépôt.
+services:
+  - type: web
+    name: naevima
+    runtime: docker
+    plan: 0.5c-512mb
+    region: frankfurt
+    healthCheckPath: /healthz
+    autoDeployTrigger: checksPass
+    disk:
+      name: naevima-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: SIGNUP_CODE
+        generateValue: true
